@@ -3,6 +3,7 @@
 #include "stm32g4xx_hal.h"
 #include "rw_i2c_emu.h"
 #include "settings.h"
+#include "lp5562_emu.h"
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -586,6 +587,9 @@ void rw_i2c_reg_written(uint8_t address, uint8_t reg, uint8_t value)
   else if (address == 0x30)
   {
     i2c_30[reg] = value;
+    // Feed the LP5562 LED driver emulation (registers 0x00..0x70 only;
+    // firmware-update registers 0xC0..0xFF are ignored by the emulation).
+    lp5562_emu_on_write(reg, value);
     // Firmware update protocol handling under 0x30
     if (reg == REG_CMD) {
       switch (value) {
@@ -691,6 +695,17 @@ void rw_i2c_reg_written(uint8_t address, uint8_t reg, uint8_t value)
   }
 }
 
+// Update the emulated register bank from main-loop context (e.g. engine
+// EXEC bits/PC/status changed by LP5562 program execution) so the host reads
+// back the same state as real hardware.
+void rw_i2c_update_reg_mirror(uint8_t address, uint8_t reg, uint8_t value)
+{
+  if (address == 0x30) i2c_30[reg] = value;
+  else if (address == 0x6b) i2c_6b[reg] = value;
+  else if (address == 0x55) i2c_55[reg] = value;
+  else if (address == 0x31) i2c_31[reg] = value;
+}
+
 uint8_t rw_i2c_get_reg(uint8_t address, uint8_t reg)
 {
   if (address == 0x6b)
@@ -699,6 +714,7 @@ uint8_t rw_i2c_get_reg(uint8_t address, uint8_t reg)
   }
   else if (address == 0x30)
   {
+  if (reg == 0x0C) return lp5562_emu_read_status();
   return i2c_30[reg];
   }
   else if (address == 0x31)

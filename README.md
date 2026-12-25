@@ -30,7 +30,11 @@ The easiest method for end users — no SWD programmer or USB adapter required. 
 
 * Display init & data transfer - working
 * Power control - working
-* LP5562 led driver emulation - partial
+* LP5562 led driver emulation - full (RGB channels, output source map and program engines 1-3 driven by the main firmware)
+  * The main firmware controls the RGB LED exactly like on a Flipper Zero: boot flash, red while charging, green when charged, notification blinks and apps using `furi_hal_light_*`.
+  * Emulated blocks: direct PWM registers, current registers, LED source mapping (`0x70`), reset, `Set PWM`, `Ramp/Wait`, `Go-to-Start`, `Branch/Loop`, `End` (interrupt/clear PWM) and `Trigger` commands for all three program engines.
+  * The AUX-side LED effects (startup breath, charge rainbow, idle breathing) stay active as a fallback until the main firmware initializes the LP5562 over I2C.
+  * The white channel register (`0x0E`) remains the OLED backlight brightness control and is not routed to the RGB LED.
 * BQ27220 emulation - working
 * BQ25896 emulation - working
 
@@ -51,6 +55,16 @@ The post-build step produces a `.bin` next to the `.elf`. To flash via ST-Link:
 
 ```sh
 cmake --build build/Release --target flash
+```
+
+### Host test
+
+The LP5562 emulation state machine can be tested on the host without hardware:
+
+```sh
+gcc -std=c11 -Wall -Wextra -DLP5562_EMU_HOST_TEST -I Core/Inc \
+    Core/Src/lp5562_emu.c tests/lp5562_emu_host_test.c -o /tmp/test_lp5562
+/tmp/test_lp5562
 ```
 
 ### From VisualGDB
