@@ -8,7 +8,7 @@
 // I2C LED driver (7-bit address 0x30):
 //   * register 0x00/0x01  chip enable + engine exec/op modes
 //   * registers 0x02..0x04 direct B/G/R PWM values, 0x05..0x07 currents
-//   * register 0x08       configuration
+//   * register 0x08       configuration (clock/PWM frequency only)
 //   * registers 0x09..0x0B engine program counters
 //   * register 0x0C       interrupt status
 //   * register 0x0D       reset

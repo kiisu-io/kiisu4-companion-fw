@@ -695,15 +695,12 @@ void rw_i2c_reg_written(uint8_t address, uint8_t reg, uint8_t value)
   }
 }
 
-// Update the emulated register bank from main-loop context (e.g. engine
-// EXEC bits/PC/status changed by LP5562 program execution) so the host reads
-// back the same state as real hardware.
-void rw_i2c_update_reg_mirror(uint8_t address, uint8_t reg, uint8_t value)
+// Update the LP5562 register mirror from main-loop context (e.g. engine
+// EXEC bits/PC/status changed by program execution) so the host reads back
+// the same state as real hardware.
+void rw_i2c_lp5562_mirror_write(uint8_t reg, uint8_t value)
 {
-  if (address == 0x30) i2c_30[reg] = value;
-  else if (address == 0x6b) i2c_6b[reg] = value;
-  else if (address == 0x55) i2c_55[reg] = value;
-  else if (address == 0x31) i2c_31[reg] = value;
+  i2c_30[reg] = value;
 }
 
 uint8_t rw_i2c_get_reg(uint8_t address, uint8_t reg)

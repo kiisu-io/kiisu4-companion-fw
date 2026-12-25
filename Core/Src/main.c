@@ -216,6 +216,16 @@ static inline uint32_t usb_target_color_mask(uint8_t effective_cs)
   return 0; // no specific target
 }
 
+// Delay used during boot while keeping LP5562 engine timing serviced.
+static void service_lp5562_for_ms(uint32_t duration_ms)
+{
+  uint32_t start = HAL_GetTick();
+  while (HAL_GetTick() - start < duration_ms) {
+    lp5562_emu_tick(HAL_GetTick());
+    HAL_Delay(1);
+  }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -254,24 +264,11 @@ int main(void)
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
   rw_powerswitch(1);
-  {
-    // Keep the LP5562 emulation fed while the main MCU boots.
-    uint32_t t0 = HAL_GetTick();
-    while (HAL_GetTick() - t0 < 200) {
-      lp5562_emu_tick(HAL_GetTick());
-      HAL_Delay(1);
-    }
-  }
+  service_lp5562_for_ms(200);
   rw_display_init();
   // Hold the build-timestamp banner long enough to be readable before host
   // firmware starts pushing display data.
-  {
-    uint32_t t0 = HAL_GetTick();
-    while (HAL_GetTick() - t0 < 1000) {
-      lp5562_emu_tick(HAL_GetTick());
-      HAL_Delay(1);
-    }
-  }
+  service_lp5562_for_ms(1000);
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
   led_pwm_init();
   led_pwm_enable_timer_mode();

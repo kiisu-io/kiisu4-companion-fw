@@ -1,4 +1,5 @@
 #include "lp5562_emu.h"
+#include "rw_i2c_emu.h"
 #include <string.h>
 
 #ifdef LP5562_EMU_HOST_TEST
@@ -6,7 +7,7 @@
 #define LED_R_Pin 0x0400u
 #define LED_G_Pin 0x0800u
 #define LED_B_Pin 0x2000u
-static volatile struct { volatile uint32_t BSRR; } fake_gpioc;
+static struct { volatile uint32_t BSRR; } fake_gpioc;
 #define GPIOC (&fake_gpioc)
 static inline uint32_t emu_irq_lock(void) { return 0; }
 static inline void emu_irq_unlock(uint32_t p) { (void)p; }
@@ -20,13 +21,6 @@ static inline uint32_t emu_irq_lock(void) {
 static inline void emu_irq_unlock(uint32_t p) { __set_PRIMASK(p); }
 #endif
 
-// Mirror a register value back into rw_i2c_emu's register bank so that the
-// main firmware reads back hardware-updated fields (e.g. engine EXEC bits
-// cleared by an End command, PC registers, interrupt status).
-void rw_i2c_update_reg_mirror(uint8_t address, uint8_t reg, uint8_t value);
-
-#define LP5562_I2C_ADDRESS 0x30u
-
 // LP5562 registers
 #define REG_ENABLE        0x00u
 #define REG_OPMODE        0x01u
@@ -36,7 +30,6 @@ void rw_i2c_update_reg_mirror(uint8_t address, uint8_t reg, uint8_t value);
 #define REG_B_CURRENT     0x05u
 #define REG_G_CURRENT     0x06u
 #define REG_R_CURRENT     0x07u
-#define REG_CONFIG        0x08u
 #define REG_ENG1_PC       0x09u
 #define REG_ENG2_PC       0x0Au
 #define REG_ENG3_PC       0x0Bu
@@ -57,10 +50,10 @@ void rw_i2c_update_reg_mirror(uint8_t address, uint8_t reg, uint8_t value);
 #define ENABLE_CHIP_EN    (1u << 6)
 
 // Engine execution / op-mode values (2 bits per engine).
-#define ENG_HOLD          0u
-#define ENG_STEP          1u
-#define ENG_RUN           2u
+#define ENG_DISABLED      0u
 #define ENG_LOAD          1u
+#define ENG_RUN           2u
+#define ENG_DIRECT        3u
 
 // Internal channel indices: 0=red, 1=green, 2=blue.
 // reg 0x70 layout: blue [1:0], green [3:2], red [5:4], white [7:6].
@@ -70,7 +63,6 @@ static const uint8_t s_ch_shift[3] = {4u, 2u, 0u};
 static volatile uint8_t s_owner;       // main firmware took the RGB LED
 static volatile uint8_t s_reg00;       // enable / engine exec bits
 static volatile uint8_t s_reg01;       // engine op modes
-static volatile uint8_t s_reg08;       // config (stored only)
 static volatile uint8_t s_reg70;       // channel source map
 static volatile uint8_t s_status;      // engine interrupt status bits
 static volatile uint8_t s_val[3];      // R,G,B direct PWM values (0..255)
@@ -105,7 +97,7 @@ static lp_engine_t s_engines[NUM_ENGINES];
 static uint8_t s_pc_mirror[NUM_ENGINES];
 
 static void lp_mirror(uint8_t reg, uint8_t value) {
-  rw_i2c_update_reg_mirror(LP5562_I2C_ADDRESS, reg, value);
+  rw_i2c_lp5562_mirror_write(reg, value);
 }
 
 // LP5562 register reset defaults (datasheet register table): PWM values 0,
@@ -113,7 +105,6 @@ static void lp_mirror(uint8_t reg, uint8_t value) {
 static void lp5562_apply_register_defaults(void) {
   s_reg00 = 0;
   s_reg01 = 0;
-  s_reg08 = 0;
   s_reg70 = 0x39;
   s_status = 0;
   for(uint8_t ch = 0; ch < 3u; ch++) {
@@ -221,9 +212,6 @@ void lp5562_emu_on_write(uint8_t reg, uint8_t value) {
       break;
     case REG_R_CURRENT:
       s_current[0] = value;
-      break;
-    case REG_CONFIG:
-      s_reg08 = value;
       break;
     case REG_ENG1_PC:
     case REG_ENG2_PC:
@@ -486,7 +474,7 @@ void lp5562_emu_tick(uint32_t now_ms) {
         // Engine was stopped/disabled externally; drop its output.
         engine_stop_runtime(e, 1);
       }
-      if(!chip_en || mode == 0u || mode == 1u) {
+      if(!chip_en || mode == ENG_DISABLED || mode == ENG_LOAD) {
         // Disabled / Load modes keep the engine output at 0.
         e->output = 0;
         e->pc = 0;
@@ -522,7 +510,7 @@ void lp5562_emu_tick(uint32_t now_ms) {
       } else {
         uint8_t idx = (uint8_t)(src - 1u);
         uint8_t mode = (uint8_t)((reg01 >> engine_shift(idx)) & 0x03u);
-        if(mode == 3u) {
+        if(mode == ENG_DIRECT) {
           // Operation mode "Direct control": engine 1 follows B PWM (0x02),
           // engine 2 follows G PWM (0x03), engine 3 follows R PWM (0x04).
           static const uint8_t direct_src[3] = {2u, 1u, 0u};

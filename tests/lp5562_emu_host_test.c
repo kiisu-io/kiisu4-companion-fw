@@ -1,15 +1,14 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include <assert.h>
 #include "lp5562_emu.h"
 
 // ---------------------------------------------------------------------------
 // Host test stubs / helpers
 // ---------------------------------------------------------------------------
 static uint8_t mirror_regs[256];
-void rw_i2c_update_reg_mirror(uint8_t address, uint8_t reg, uint8_t value) {
-  if(address == 0x30) mirror_regs[reg] = value;
+void rw_i2c_lp5562_mirror_write(uint8_t reg, uint8_t value) {
+  mirror_regs[reg] = value;
 }
 
 static void wr(uint8_t reg, uint8_t val) { lp5562_emu_on_write(reg, val); }
