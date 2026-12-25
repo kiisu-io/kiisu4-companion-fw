@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "main.h"
+#include "lp5562_emu.h"
 
 // Static state for non-blocking software PWM (20 ms period)
 static uint8_t s_color_r = 0;
@@ -43,6 +44,7 @@ void led_pwm_init(void) {
 }
 
 void led_pwm_set_color(uint8_t r, uint8_t g, uint8_t b) {
+    if (lp5562_emu_owner_active()) return;
     s_color_r = r ? 1 : 0;
     s_color_g = g ? 1 : 0;
     s_color_b = b ? 1 : 0;
@@ -62,6 +64,7 @@ void led_pwm_set_color(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 void led_pwm_set_duty_0_2000(uint16_t duty) {
+    if (lp5562_emu_owner_active()) return;
     if (duty > 2000) duty = 2000;
     s_duty_0_2000 = duty;
     s_use_rgb = 0; // revert to single-duty mode
@@ -75,6 +78,7 @@ void led_pwm_set_duty_0_2000(uint16_t duty) {
 }
 
 void led_pwm_disable(void) {
+    if (lp5562_emu_owner_active()) return;
     s_enabled = 0;
     s_duty_0_2000 = 0;
     s_is_on = 0;
@@ -88,6 +92,7 @@ void led_pwm_enable_timer_mode(void) {
 }
 
 void led_pwm_set_rgb_duty_0_2000(uint16_t r, uint16_t g, uint16_t b) {
+    if (lp5562_emu_owner_active()) return;
     if (r > 2000) r = 2000;
     if (g > 2000) g = 2000;
     if (b > 2000) b = 2000;
@@ -103,6 +108,7 @@ void led_pwm_set_rgb_duty_0_2000(uint16_t r, uint16_t g, uint16_t b) {
 }
 
 void led_pwm_isr_step(void) {
+    if (lp5562_emu_owner_active()) return;
     if (!s_enabled) return;
     // Run decision ~1kHz by dividing TIM6 10kHz
     if (++s_isr_div < 10) return;
@@ -174,6 +180,7 @@ void led_pwm_isr_step(void) {
 }
 
 void led_pwm_tick(uint32_t now_ms) {
+    if (lp5562_emu_owner_active()) return;
     if (s_use_isr) {
         return; // ISR mode active; no work in main loop
     }

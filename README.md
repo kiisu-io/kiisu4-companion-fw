@@ -30,7 +30,12 @@ The easiest method for end users — no SWD programmer or USB adapter required. 
 
 * Display init & data transfer - working
 * Power control - working
-* LP5562 led driver emulation - partial
+* LP5562 LED driver emulation - complete
+  * RGB PWM, current registers, LED source map and reset defaults
+  * Program engines 1-3: Set PWM, Ramp/Wait, Go-to-Start, Branch/Loop, End, Trigger
+  * Main firmware controls the RGB LED as on Flipper Zero (boot, charging, notifications, LED brightness)
+  * AUX LED effects remain as fallback until the main firmware initializes the LP5562
+  * White channel register `0x0E` remains the OLED backlight brightness control
 * BQ27220 emulation - working
 * BQ25896 emulation - working
 
@@ -51,6 +56,14 @@ The post-build step produces a `.bin` next to the `.elf`. To flash via ST-Link:
 
 ```sh
 cmake --build build/Release --target flash
+```
+
+### Host test
+
+```sh
+gcc -std=c11 -Wall -Wextra -DLP5562_EMU_HOST_TEST -I Core/Inc \
+    Core/Src/lp5562_emu.c tests/lp5562_emu_host_test.c -o /tmp/test_lp5562
+/tmp/test_lp5562
 ```
 
 ### From VisualGDB

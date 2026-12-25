@@ -28,6 +28,7 @@
 #include "stm32g4xx_ll_i2c.h"
 #include "stm32g4xx_ll_spi.h"
 #include "rw_i2c_emu.h"
+#include "lp5562_emu.h"
 #include <stdbool.h>
 /* USER CODE END Includes */
 
@@ -430,5 +431,6 @@ void TIM6_DAC_IRQHandler(void)
     TIM6->SR &= ~TIM_SR_UIF; // clear
     extern void led_pwm_isr_step(void);
     led_pwm_isr_step(); // run at 10 kHz
+    lp5562_rgb_isr_step(); // LP5562 RGB output when owned by main firmware
   }
 }

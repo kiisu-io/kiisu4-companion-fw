@@ -4,12 +4,15 @@
 #include "rw_sh1106.h"
 #include "stdbool.h"
 #include "stm32g4xx_ll_spi.h"
+#include "lp5562_emu.h"
 extern ADC_HandleTypeDef hadc1;
 uint32_t adc_vsys=0;
 uint32_t adc_usb=0;
 uint32_t adc_current=0;
 void rw_led(char r, char g, char b)
 {
+  // Do not override LED output while the main firmware owns the RGB LED.
+  if (lp5562_emu_owner_active()) return;
   HAL_GPIO_WritePin(LED_R_GPIO_Port, LED_R_Pin, !r);
   HAL_GPIO_WritePin(LED_G_GPIO_Port, LED_G_Pin, !g);
   HAL_GPIO_WritePin(LED_B_GPIO_Port, LED_B_Pin, !b);
@@ -120,7 +123,8 @@ void rw_display_init(void)
                            "\n"
                            "Build:\n"
                            __DATE__ "\n"
-                           __TIME__));
+                           __TIME__ "\n"
+                           "LP5562: FULL"));
   rw_sh1106_setposition(0, 0);
   rw_display_drawing_end();
 }

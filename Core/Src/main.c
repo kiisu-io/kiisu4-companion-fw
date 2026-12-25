@@ -32,6 +32,7 @@
 #include "rw_i2c_emu.h"
 #include "led_pwm.h"
 #include "settings.h"
+#include "lp5562_emu.h"
 
 /* USER CODE END Includes */
 
@@ -136,6 +137,8 @@ void queue_shutdown_force_after(uint32_t delay_ms) {
 
 // Start immediate autonomous green blink; non-blocking and independent of host
 void start_green_success_blink(void) {
+  // Release LED ownership for the AUX success blink.
+  lp5562_emu_owner_release();
   // Disable PWM so direct LED control is effective
   led_pwm_disable();
   success_blink_active = 1;
@@ -213,6 +216,16 @@ static inline uint32_t usb_target_color_mask(uint8_t effective_cs)
   return 0; // no specific target
 }
 
+// Delay while servicing LP5562 engine timing.
+static void service_lp5562_for_ms(uint32_t duration_ms)
+{
+  uint32_t start = HAL_GetTick();
+  while (HAL_GetTick() - start < duration_ms) {
+    lp5562_emu_tick(HAL_GetTick());
+    HAL_Delay(1);
+  }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -239,6 +252,7 @@ int main(void)
 
   /* USER CODE BEGIN SysInit */
   rw_i2c_emu_init();
+  lp5562_emu_init();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -250,19 +264,20 @@ int main(void)
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
   rw_powerswitch(1);
-  HAL_Delay(200);
+  service_lp5562_for_ms(200);
   rw_display_init();
   // Hold the build-timestamp banner long enough to be readable before host
   // firmware starts pushing display data.
-  HAL_Delay(1000);
+  service_lp5562_for_ms(1000);
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
   led_pwm_init();
   led_pwm_enable_timer_mode();
   // Initialize modular settings (defaults, e.g., charge rainbow on)
   settings_init();
   // Decide if we should run the one-shot startup breath in the configured color
+  // Skip when the main firmware controls the RGB LED.
   rw_read_adc();
-  if (!(adc_usb > 4400)) {
+  if (!(adc_usb > 4400) && !lp5562_emu_owner_active()) {
     uint8_t sr, sg, sb; settings_get_startup_color_bits(&sr, &sg, &sb);
     if (sr || sg || sb) {
       startup_breath_r = sr; startup_breath_g = sg; startup_breath_b = sb;
@@ -289,6 +304,8 @@ int main(void)
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
   LL_IWDG_ReloadCounter(IWDG);
+  // Service LP5562 engines and PWM output.
+  lp5562_emu_tick(HAL_GetTick());
   handle_back_button();  // Check for shutdown sequence
   // Handle delayed shutdown timer
   if (shutdown_timer_active && (int32_t)(HAL_GetTick() - shutdown_timer_deadline) >= 0) {
@@ -431,7 +448,7 @@ int main(void)
         // Charging: clear any stale LED and enable PWM yellow synced to backlight
         // Force all LED channels OFF (active-low -> high) on transition into PWM control
         if (prev_charge_state != 1 && prev_charge_state != 2) {
-          GPIOC->BSRR = (LED_R_Pin | LED_G_Pin | LED_B_Pin);
+          if (!lp5562_emu_owner_active()) GPIOC->BSRR = (LED_R_Pin | LED_G_Pin | LED_B_Pin);
       force_pwm_restart = 1;
         }
   if (!intro_override) { led_pwm_set_color(1, 1, 0); }
@@ -441,7 +458,7 @@ int main(void)
       {
         // Charged: clear any stale LED and enable PWM green synced to backlight
         if (prev_charge_state != 1 && prev_charge_state != 2) {
-          GPIOC->BSRR = (LED_R_Pin | LED_G_Pin | LED_B_Pin);
+          if (!lp5562_emu_owner_active()) GPIOC->BSRR = (LED_R_Pin | LED_G_Pin | LED_B_Pin);
       force_pwm_restart = 1;
         }
   if (!intro_override) { led_pwm_set_color(0, 1, 0); }
@@ -652,6 +669,7 @@ int main(void)
   while (HAL_GetTick() - warning_start < 3000) // 3-second warning
         {
           LL_IWDG_ReloadCounter(IWDG);
+          lp5562_emu_tick(HAL_GetTick());
           // If USB got attached, exit warning immediately and let main loop handle charging path
           if (HAL_GetTick() - last_usb_poll_warning >= 50) { // poll USB ~20Hz
             last_usb_poll_warning = HAL_GetTick();
@@ -711,6 +729,7 @@ int main(void)
           while (1) // Idle loop
           {
             LL_IWDG_ReloadCounter(IWDG);
+            lp5562_emu_tick(HAL_GetTick());
             // Check auto power-off timeout
             if (auto_off_ms && (HAL_GetTick() - auto_off_start) >= auto_off_ms) {
               queue_shutdown_minimal();
@@ -1468,6 +1487,7 @@ void handle_back_button(void) {
         uint32_t shutdown_warning_start_time = HAL_GetTick();
         while (HAL_GetTick() - shutdown_warning_start_time < 2000) {
           LL_IWDG_ReloadCounter(IWDG);
+          lp5562_emu_tick(HAL_GetTick());
           rw_led(1, 0, 0); HAL_Delay(100);
           rw_led(0, 0, 0); HAL_Delay(100);
         }
