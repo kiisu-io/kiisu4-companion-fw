@@ -587,8 +587,7 @@ void rw_i2c_reg_written(uint8_t address, uint8_t reg, uint8_t value)
   else if (address == 0x30)
   {
     i2c_30[reg] = value;
-    // Feed the LP5562 LED driver emulation (registers 0x00..0x70 only;
-    // firmware-update registers 0xC0..0xFF are ignored by the emulation).
+    // LP5562 LED driver emulation (registers 0x00..0x70 only).
     lp5562_emu_on_write(reg, value);
     // Firmware update protocol handling under 0x30
     if (reg == REG_CMD) {
@@ -695,9 +694,7 @@ void rw_i2c_reg_written(uint8_t address, uint8_t reg, uint8_t value)
   }
 }
 
-// Update the LP5562 register mirror from main-loop context (e.g. engine
-// EXEC bits/PC/status changed by program execution) so the host reads back
-// the same state as real hardware.
+// Update LP5562 register mirror for host readback.
 void rw_i2c_lp5562_mirror_write(uint8_t reg, uint8_t value)
 {
   i2c_30[reg] = value;

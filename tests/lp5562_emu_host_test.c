@@ -3,9 +3,7 @@
 #include <string.h>
 #include "lp5562_emu.h"
 
-// ---------------------------------------------------------------------------
-// Host test stubs / helpers
-// ---------------------------------------------------------------------------
+// Host test helpers
 static uint8_t mirror_regs[256];
 void rw_i2c_lp5562_mirror_write(uint8_t reg, uint8_t value) {
   mirror_regs[reg] = value;
@@ -24,7 +22,7 @@ static void write_program(uint8_t engine, const uint16_t* words, uint8_t nwords)
 }
 
 static void flipper_init(void) {
-  // Exact register sequence of furi_hal_light_init() from Flipper firmware
+  // furi_hal_light_init() register sequence
   wr(0x0D, 0xFF); // lp5562_reset
   wr(0x07, 50);   // R current
   wr(0x06, 50);   // G current

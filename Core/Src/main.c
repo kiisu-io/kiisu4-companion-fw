@@ -137,7 +137,7 @@ void queue_shutdown_force_after(uint32_t delay_ms) {
 
 // Start immediate autonomous green blink; non-blocking and independent of host
 void start_green_success_blink(void) {
-  // Update finished: hand the LED back from LP5562 emulation to the AUX MCU
+  // Release LED ownership for the AUX success blink.
   lp5562_emu_owner_release();
   // Disable PWM so direct LED control is effective
   led_pwm_disable();
@@ -216,7 +216,7 @@ static inline uint32_t usb_target_color_mask(uint8_t effective_cs)
   return 0; // no specific target
 }
 
-// Delay used during boot while keeping LP5562 engine timing serviced.
+// Delay while servicing LP5562 engine timing.
 static void service_lp5562_for_ms(uint32_t duration_ms)
 {
   uint32_t start = HAL_GetTick();
@@ -275,7 +275,7 @@ int main(void)
   // Initialize modular settings (defaults, e.g., charge rainbow on)
   settings_init();
   // Decide if we should run the one-shot startup breath in the configured color
-  // (skip it when the main firmware already took over the RGB LED via LP5562)
+  // Skip when the main firmware controls the RGB LED.
   rw_read_adc();
   if (!(adc_usb > 4400) && !lp5562_emu_owner_active()) {
     uint8_t sr, sg, sb; settings_get_startup_color_bits(&sr, &sg, &sb);
@@ -304,7 +304,7 @@ int main(void)
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
   LL_IWDG_ReloadCounter(IWDG);
-  // Keep LP5562 engines/PWM state up to date (no-op until host uses LP5562)
+  // Service LP5562 engines and PWM output.
   lp5562_emu_tick(HAL_GetTick());
   handle_back_button();  // Check for shutdown sequence
   // Handle delayed shutdown timer

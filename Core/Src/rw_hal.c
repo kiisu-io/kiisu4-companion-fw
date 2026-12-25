@@ -11,9 +11,7 @@ uint32_t adc_usb=0;
 uint32_t adc_current=0;
 void rw_led(char r, char g, char b)
 {
-  // When the main firmware owns the RGB LED through the LP5562 emulation,
-  // AUX-side LED writes (charging colours, idle effects, ...) must not fight
-  // with it.  The firmware-update success path releases ownership first.
+  // Do not override LED output while the main firmware owns the RGB LED.
   if (lp5562_emu_owner_active()) return;
   HAL_GPIO_WritePin(LED_R_GPIO_Port, LED_R_Pin, !r);
   HAL_GPIO_WritePin(LED_G_GPIO_Port, LED_G_Pin, !g);

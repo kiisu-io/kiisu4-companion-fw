@@ -3,7 +3,7 @@
 #include <string.h>
 
 #ifdef LP5562_EMU_HOST_TEST
-// Host test build: no STM32 headers / GPIO.
+// Host test build: no STM32 headers or GPIO.
 #define LED_R_Pin 0x0400u
 #define LED_G_Pin 0x0800u
 #define LED_B_Pin 0x2000u
@@ -55,18 +55,18 @@ static inline void emu_irq_unlock(uint32_t p) { __set_PRIMASK(p); }
 #define ENG_RUN           2u
 #define ENG_DIRECT        3u
 
-// Internal channel indices: 0=red, 1=green, 2=blue.
-// reg 0x70 layout: blue [1:0], green [3:2], red [5:4], white [7:6].
+// Channel shifts in LED map register 0x70: red [5:4], green [3:2], blue [1:0].
+// Internal channel order: 0=red, 1=green, 2=blue.
 static const uint8_t s_ch_shift[3] = {4u, 2u, 0u};
 
-// Register state written from I2C ISR context
+// Register state written from the I2C handler
 static volatile uint8_t s_owner;       // main firmware took the RGB LED
 static volatile uint8_t s_reg00;       // enable / engine exec bits
 static volatile uint8_t s_reg01;       // engine op modes
-static volatile uint8_t s_reg70;       // channel source map
+static volatile uint8_t s_reg70;       // LED source map
 static volatile uint8_t s_status;      // engine interrupt status bits
-static volatile uint8_t s_val[3];      // R,G,B direct PWM values (0..255)
-static volatile uint8_t s_current[3];  // R,G,B current registers (stored)
+static volatile uint8_t s_val[3];      // direct R,G,B PWM values
+static volatile uint8_t s_current[3];  // R,G,B current registers
 static volatile uint8_t s_prog[NUM_ENGINES][PROG_BYTES]; // program memory
 static volatile uint8_t s_reset_pending; // engine runtime must be cleared
 static volatile uint8_t s_pc_write_pending; // bitmask of engines with a PC write
@@ -75,8 +75,7 @@ static volatile uint8_t s_pc_write_value[NUM_ENGINES];
 // State computed in main-loop tick and read by TIM6 ISR
 static volatile uint8_t s_out[3];      // effective R,G,B duty 0..255
 
-// Program execution engine runtime (main loop only, except reset handled via
-// s_reset_pending / PC writes via pending registers).
+// Engine runtime state (main loop context; I2C writes use pending fields).
 typedef struct {
   uint8_t running;
   uint8_t pc;
@@ -100,8 +99,7 @@ static void lp_mirror(uint8_t reg, uint8_t value) {
   rw_i2c_lp5562_mirror_write(reg, value);
 }
 
-// LP5562 register reset defaults (datasheet register table): PWM values 0,
-// current registers 0xAF (17.5 mA), LED map 0x39 (engines 3/2/1 selected).
+// LP5562 reset defaults: PWM 0, current 0xAF (17.5 mA), LED map 0x39.
 static void lp5562_apply_register_defaults(void) {
   s_reg00 = 0;
   s_reg01 = 0;
@@ -116,7 +114,7 @@ static void lp5562_apply_register_defaults(void) {
 }
 
 static uint8_t engine_shift(uint8_t idx) {
-  // Engine 1 (idx 0) uses bits [5:4], engine 2 [3:2], engine 3 [1:0].
+  // Engine 1 [5:4], engine 2 [3:2], engine 3 [1:0].
   return (uint8_t)((NUM_ENGINES - 1u - idx) * 2u);
 }
 
@@ -146,7 +144,7 @@ void lp5562_emu_owner_release(void) {
   uint32_t p = emu_irq_lock();
   s_owner = 0;
   s_out[0] = s_out[1] = s_out[2] = 0;
-  // Make sure a future re-activation starts from a clean engine state.
+  // Clear engine state on next activation.
   s_reset_pending = 1;
 #ifndef LP5562_EMU_HOST_TEST
   // Active-low LEDs: drive all RGB pins high (off) so the AUX success blink
@@ -163,7 +161,7 @@ uint8_t lp5562_emu_owner_active(void) {
 }
 
 static void lp5562_reset_state(void) {
-  // Called from I2C ISR context when reg 0x0D is written.
+  // Called from the I2C handler on register 0x0D write.
   lp5562_apply_register_defaults();
   memset((void*)s_prog, 0, sizeof(s_prog));
   s_pc_write_pending = 0;
@@ -180,9 +178,8 @@ uint8_t lp5562_emu_read_status(void) {
 }
 
 void lp5562_emu_on_write(uint8_t reg, uint8_t value) {
-  // Any write to the LP5562 register space (0x00..0x70) means a Flipper
-  // firmware is present and expects to own the RGB LED.  Firmware-update and
-  // settings traffic on this I2C address uses only regs 0xC0..0xFF.
+  // LP5562 registers are 0x00..0x70. Update and settings traffic on this
+  // I2C address uses registers 0xC0..0xFF.
   if(reg <= REG_LED_MAP) {
     s_owner = 1;
   }
@@ -229,8 +226,7 @@ void lp5562_emu_on_write(uint8_t reg, uint8_t value) {
       break;
     case REG_W_PWM:
     case REG_W_CURRENT:
-      // White channel is repurposed as the OLED backlight by the companion
-      // firmware (rw_i2c_get_backlight reads reg 0x0E).  Not an RGB LED.
+      // White channel (0x0E/0x0F) is the OLED backlight, not the RGB LED.
       break;
     default:
       break;
@@ -271,7 +267,7 @@ static void engine_start(lp_engine_t* e, uint32_t now_us) {
 }
 
 static void engine_execute(uint8_t idx, lp_engine_t* e, uint32_t now_us) {
-  // Wait-for-trigger stall handling.
+  // Trigger wait.
   if(e->waiting_trigger_mask) {
     if((e->received_triggers & e->waiting_trigger_mask) == e->waiting_trigger_mask) {
       e->received_triggers &= (uint8_t)~e->waiting_trigger_mask;
@@ -282,7 +278,7 @@ static void engine_execute(uint8_t idx, lp_engine_t* e, uint32_t now_us) {
     }
   }
 
-  // Active ramp progression.
+  // Ramp progression.
   if(e->in_ramp) {
     if(!time_reached(now_us, e->next_us)) return;
     while(e->in_ramp && time_reached(now_us, e->next_us)) {
@@ -299,21 +295,19 @@ static void engine_execute(uint8_t idx, lp_engine_t* e, uint32_t now_us) {
     if(e->in_ramp) return;
   }
 
-  // Timed wait progression.
+  // Timed wait.
   if(e->in_wait) {
     if(!time_reached(now_us, e->next_us)) return;
     e->in_wait = 0;
   }
 
-  // Execute up to 32 instructions per tick.  This bounds CPU use on tight
-  // loops (Go-to-Start, infinite branches) while still executing all normal
-  // programs immediately.
+  // Limit instructions per tick to bound CPU use on tight loops.
   for(uint8_t guard = 0; guard < 32u; guard++) {
     uint8_t pc = (uint8_t)(e->pc & 0x0Fu);
     uint16_t w = engine_word(idx, pc);
 
     if(w == 0x0000u) {
-      // Go-to-Start: reset PC and continue from instruction 0 next tick.
+      // Go-to-Start: continue from instruction 0 next tick.
       e->pc = 0;
       break;
     }
@@ -325,28 +319,27 @@ static void engine_execute(uint8_t idx, lp_engine_t* e, uint32_t now_us) {
       continue;
     }
 
-    // Ramp/Wait: bit15 = 0, bit14 = prescale, bits13:8 = step time,
-    // bit7 = sign (1 = decrease), bits6:0 = increment (0 = wait).
+    // Ramp/Wait: bit14 prescale, bits13:8 step time, bit7 decrease, bits6:0 increment.
     if((w & 0x8000u) == 0u) {
       uint8_t prescale = (uint8_t)((w >> 14) & 0x01u);
       uint8_t step_time = (uint8_t)((w >> 8) & 0x3Fu);
       uint8_t decrease = (uint8_t)((w >> 7) & 0x01u);
       uint8_t increment = (uint8_t)(w & 0x7Fu);
       if(step_time == 0u) {
-        // Invalid/zero-time instruction: skip to avoid stalling the engine.
+        // Zero-time Ramp/Wait is invalid; skip it.
         e->pc = (uint8_t)((pc + 1u) & 0x0Fu);
         continue;
       }
-      // 32.768 kHz / 16 = 2048 Hz -> 488 us per step; /512 = 64 Hz -> 15.625 ms.
+      // 488 us per step without prescaler, 15.625 ms with prescaler.
       uint32_t step_us = (uint32_t)step_time * (prescale ? 15625u : 488u);
       if(increment == 0u) {
-        // Wait instruction: pause for one step period.
+        // Wait.
         e->next_us = now_us + step_us;
         e->in_wait = 1;
         e->pc = (uint8_t)((pc + 1u) & 0x0Fu);
         return;
       }
-      // Ramp instruction: increment is followed by increment+1 steps.
+      // Ramp: increment + 1 steps.
       e->ramp_steps_left = (uint8_t)(increment + 1u);
       e->ramp_step_us = step_us;
       e->ramp_decrease = decrease;
@@ -358,7 +351,7 @@ static void engine_execute(uint8_t idx, lp_engine_t* e, uint32_t now_us) {
 
     uint8_t op = (uint8_t)((w >> 13) & 0x07u);
     if(op == 0x05u) {
-      // Branch: loop count bits12:7 (0 = infinite), step number bits3:0.
+      // Branch: bits12:7 loop count (0 = infinite), bits3:0 step.
       uint8_t loop_count = (uint8_t)((w >> 7) & 0x3Fu);
       uint8_t step = (uint8_t)(w & 0x0Fu);
       if(loop_count == 0u) {
@@ -380,7 +373,7 @@ static void engine_execute(uint8_t idx, lp_engine_t* e, uint32_t now_us) {
     }
 
     if(op == 0x06u) {
-      // End: bit12 = interrupt, bit11 = reset PWM to 0.
+      // End: bit12 interrupt, bit11 reset PWM to 0.
       uint8_t intr = (uint8_t)((w >> 12) & 0x01u);
       uint8_t reset = (uint8_t)((w >> 11) & 0x01u);
       if(reset) e->output = 0;
@@ -399,7 +392,7 @@ static void engine_execute(uint8_t idx, lp_engine_t* e, uint32_t now_us) {
     }
 
     if(op == 0x07u) {
-      // Trigger: send mask bits9:7, wait mask bits3:1 (1 bit per engine).
+      // Trigger: bits9:7 send mask, bits3:1 wait mask.
       uint8_t send = (uint8_t)((w >> 7) & 0x07u);
       uint8_t wait = (uint8_t)((w >> 1) & 0x07u);
       for(uint8_t t = 0; t < NUM_ENGINES; t++) {
@@ -454,9 +447,8 @@ void lp5562_emu_tick(uint32_t now_ms) {
     }
   }
 
-  // Run the three program execution engines.  First update run/start/stop
-  // state for all engines so that simultaneously started engines can
-  // exchange triggers during the execution pass.
+  // Update start/stop state first so engines started together can exchange
+  // triggers during the execution pass.
   uint8_t should_run[NUM_ENGINES];
   for(uint8_t idx = 0; idx < NUM_ENGINES; idx++) {
     lp_engine_t* e = &s_engines[idx];
@@ -471,11 +463,11 @@ void lp5562_emu_tick(uint32_t now_ms) {
 
     if(!want_run) {
       if(e->running) {
-        // Engine was stopped/disabled externally; drop its output.
+        // Engine stopped or disabled externally.
         engine_stop_runtime(e, 1);
       }
       if(!chip_en || mode == ENG_DISABLED || mode == ENG_LOAD) {
-        // Disabled / Load modes keep the engine output at 0.
+        // Disabled and Load modes output 0.
         e->output = 0;
         e->pc = 0;
       }
@@ -494,7 +486,7 @@ void lp5562_emu_tick(uint32_t now_ms) {
     }
   }
 
-  // Compute effective channel duties.
+  // Compute channel duties.
   uint8_t reg00 = s_reg00;
   uint8_t reg70 = s_reg70;
   uint8_t chip_en = (reg00 & ENABLE_CHIP_EN) ? 1u : 0u;
@@ -505,19 +497,17 @@ void lp5562_emu_tick(uint32_t now_ms) {
     uint8_t v = 0;
     if(chip_en) {
       if(src == 0u) {
-        // Direct PWM register.  A zero current register means no output.
+        // Direct PWM value; current 0 means off.
         if(s_current[ch] != 0u) v = s_val[ch];
       } else {
         uint8_t idx = (uint8_t)(src - 1u);
         uint8_t mode = (uint8_t)((reg01 >> engine_shift(idx)) & 0x03u);
         if(mode == ENG_DIRECT) {
-          // Operation mode "Direct control": engine 1 follows B PWM (0x02),
-          // engine 2 follows G PWM (0x03), engine 3 follows R PWM (0x04).
+          // Direct control mode: engine 1 = B PWM, 2 = G PWM, 3 = R PWM.
           static const uint8_t direct_src[3] = {2u, 1u, 0u};
           v = s_val[direct_src[idx]];
         } else {
-          // Program engine output (engine 1..3).  Current register gating is
-          // applied per channel as well (Flipper sets them to 50 in init).
+          // Program engine output; current 0 means off.
           v = s_engines[idx].output;
         }
         if(s_current[ch] == 0u) v = 0;
@@ -570,8 +560,7 @@ void lp5562_rgb_isr_step(void) {
     off_mask |= LED_B_Pin;
   }
 
-  // Active-low LED pins: lower BSRR bits set (drive high = off), upper bits
-  // reset (drive low = on).
+  // Active-low LED pins: BSRR low bits off (high), high bits on (low).
   GPIOC->BSRR = off_mask | (on_mask << 16);
 }
 
